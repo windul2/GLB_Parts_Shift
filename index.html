@@ -76,6 +76,20 @@
   .form-btn[aria-pressed=true] { background: var(--accent); color: var(--bg); }
   .form-btn[aria-pressed=true] .en { color: rgba(14,16,20,0.7); }
 
+  .seg { display: inline-flex; padding: 3px; gap: 2px; background: rgba(23, 26, 32, 0.84); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); border: 1px solid var(--line); border-radius: 99px; }
+  .seg button { border: 0; background: transparent; padding: 5px 14px; border-radius: 99px; cursor: pointer; font-family: var(--display); font-size: 12px; font-weight: 600; letter-spacing: 0.1em; color: var(--muted); transition: background .15s, color .15s; }
+  .seg button:hover { color: var(--text); }
+  .seg button[aria-pressed=true] { background: var(--text); color: var(--bg); }
+  .seg button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .dock-top { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; justify-content: center; }
+  .swatches { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+  .swatch { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; padding: 8px; border-radius: 10px; border: 1px solid var(--line); background: rgba(255,255,255,0.02); cursor: pointer; font-size: 12px; text-align: left; }
+  .swatch:hover { border-color: rgba(236,234,228,0.24); }
+  .swatch[aria-pressed=true] { border-color: var(--accent); background: rgba(255,178,26,0.08); }
+  .swatch:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .swatch .dots { display: flex; gap: 3px; }
+  .swatch .dots i { width: 12px; height: 12px; border-radius: 50%; border: 1px solid rgba(255,255,255,0.15); }
+
   .ui-toggle { position: fixed; bottom: 18px; right: 16px; }
   .panel-toggle { display: none; position: fixed; top: 16px; right: 16px; }
 
@@ -136,6 +150,13 @@
     <input class="file-input" id="fileInput" type="file" accept=".glb,.gltf" multiple>
     <p class="hint">GLB 파일을 화면에 드래그해도 추가돼요. 켜진 소스의 파츠가 모두 함께 사용됩니다.</p>
   </section>
+  <section aria-labelledby="h-finish">
+    <h2 id="h-finish">완성형 (FINISH)</h2>
+    <div class="swatches" id="liveries" role="group" aria-label="도색 테마"></div>
+    <div class="row"><label for="relief">파츠 디테일</label><input id="relief" type="range" min="0" max="0.5" step="0.02" value="0.16"></div>
+    <div class="row"><label for="frame">내부 프레임</label><span class="switch"><input id="frame" type="checkbox" role="switch" checked><span></span></span></div>
+    <p class="hint">파츠가 목표 표면에 밀착되도록 변형되고 부위별로 도색돼요. 디테일을 높이면 원래 파츠의 굴곡이 더 남아요.</p>
+  </section>
   <section aria-labelledby="h-fx">
     <h2 id="h-fx">연출</h2>
     <div class="row"><label for="speed">변신 속도</label><input id="speed" type="range" min="0.4" max="2" step="0.1" value="1"></div>
@@ -147,12 +168,18 @@
       <button class="btn" id="shuffleBtn">파츠 재배치</button>
       <button class="btn primary" id="nextBtn">다음 변신</button>
     </div>
-    <p class="hint">단축키: 1–6 형태 선택 · Space 다음 · R 재배치 · H UI 숨김</p>
+    <p class="hint">단축키: 1–6 형태 선택 · Space 다음 · R 재배치 · F 완성형 · H UI 숨김</p>
   </section>
 </aside>
 
 <div class="dock">
-  <div class="status" aria-live="polite"><span id="statusText">LOADING</span><div class="bar" aria-hidden="true"><i id="progress"></i></div></div>
+  <div class="dock-top">
+    <div class="seg" id="styleSeg" role="group" aria-label="조립 방식">
+      <button type="button" data-style="raw" aria-pressed="true" title="파츠를 원래 모양과 색 그대로 조립">RAW 파츠</button>
+      <button type="button" data-style="finish" aria-pressed="false" title="파츠를 표면에 맞게 변형하고 도색해 완성형으로 조립 (F)">FINISH 완성형</button>
+    </div>
+    <div class="status" aria-live="polite"><span id="statusText">LOADING</span><div class="bar" aria-hidden="true"><i id="progress"></i></div></div>
+  </div>
   <nav class="forms" id="forms" aria-label="변신 형태"></nav>
 </div>
 
@@ -400,6 +427,7 @@ function makePart(src, geometry, material, worldMatrix, name, normMatrix) {
     role: roleOf(material), center, size, home, dims, axes,
     maxDim: Math.max(dims[axes[0]], 1e-4), area: Math.max(dims[axes[0]] * dims[axes[1]], 1e-8),
     hidden: true, slotM: new M4(), idle: null,
+    baseGeo: g, origMat: material, comp: null, mirror: false, layer: 0, finishKey: null,
     a: { from: { p: new V3(), q: new Q(), s: new V3() }, to: { p: new V3(), q: new Q(), s: new V3() }, P1: new V3(), P2: new V3(), axis: new V3(), ang: 0, delay: 0, dur: 1, done: true, hide: false },
   };
   src.parts.push(part);
@@ -698,7 +726,7 @@ function buildLayout(form, active, seed) {
       to.p.copy(part.home.p); to.p.x += ox;
       to.q.copy(part.home.q); to.s.copy(part.home.s);
       part.approach = new V3(part.home.p.x, part.home.p.y - 1.1, part.home.p.z).normalize();
-      part.idle = null;
+      part.idle = null; part.comp = null;
       bounds.expandByPoint(to.p);
     }
     return { bounds, k: 1 };
@@ -764,10 +792,261 @@ function buildLayout(form, active, seed) {
       if (mirror) { p.z = -p.z; n.z = -n.z; flow = flowM; }
       if (paired && !mirror && i === list.length - 1 && list.length % 2 === 1 && sym === 'self') { p.z = 0; n.z = 0; if (n.lengthSq() < 1e-4) n.set(0, 1, 0); n.normalize(); }
       placeOnSurface(part, comp, p, n, flow, k, rng, mirror ? comp.idleMirror : comp.idle);
+      part.comp = comp; part.mirror = mirror; part.layer = i;
       bounds.expandByPoint(part.a.to.p);
     }
   }
   return { bounds, k, comps };
+}
+
+/* ---------- finish mode: livery + surface conform ---------- */
+const LIVERIES = [
+  { id: 'signature', kr: '시그니처', forms: {
+    mega: { paint: '#BFC5CE', paint2: '#2D5BD8', trim: '#2A2E35', accent: '#D8402F', glass: '#16202C', glow: '#5FD4FF', glow2: '#5FD4FF' },
+    car: { paint: '#B3121D', paint2: '#B3121D', trim: '#16181C', accent: '#E4E0D8', glass: '#0D1217', glow: '#FFF1D6', glow2: '#FF2A2A' },
+    jet: { paint: '#808B96', paint2: '#5D6772', trim: '#2E333A', accent: '#D9DDE1', glass: '#C99A2E', glow: '#FF8A2A', glow2: '#FF8A2A' },
+    tank: { paint: '#56613F', paint2: '#454F33', trim: '#25291F', accent: '#8C8A6A', glass: '#191D17', glow: '#FFB21A', glow2: '#FFB21A' },
+    heli: { paint: '#C9C5BC', paint2: '#E05A1C', trim: '#23272D', accent: '#E05A1C', glass: '#141E28', glow: '#7CFF9A', glow2: '#FF3B3B' },
+  } },
+  { id: 'stealth', kr: '스텔스', all: { paint: '#1D2025', paint2: '#2A2E35', trim: '#101215', accent: '#3E4550', glass: '#0A0C0F', glow: '#3BE3FF', glow2: '#3BE3FF' }, matte: true },
+  { id: 'chrome', kr: '크롬 골드', all: { paint: '#C7CCD2', paint2: '#B8924A', trim: '#353A41', accent: '#B8924A', glass: '#121620', glow: '#FFD27A', glow2: '#FF6A3A' }, mirror: true },
+];
+
+const FINISH_MAP = {
+  mega: { visor: 'glow', core: 'glow', crest: 'accent', knee: 'accent', shoulder: 'paint2', wing: 'paint2', upperArm: 'trim', fist: 'trim', foot: 'trim', abdomen: 'trim', pelvis: 'trim' },
+  car: { headlight: 'glow', taillight: 'glow2', wheelF: 'rubber', wheelR: 'rubber', rimF: 'chrome', rimR: 'chrome', cabin: 'glass', spoiler: 'trim', strut: 'trim', skirt: 'trim', splitter: 'trim', exhaust: 'chrome', floor: 'trim' },
+  jet: { burner: 'glow', canopy: 'glass', nose: 'trim', engine: 'trim', intake: 'trim', fin: 'paint2', belly: 'trim' },
+  tank: { sensor: 'glow', headlamp: 'glow', track: 'rubber', fender: 'paint2', barrel: 'paint2', muzzle: 'trim', hatch: 'trim' },
+  heli: { nav: 'glow2', cockpit: 'glass', tailfin: 'paint2', pod: 'paint2', tailrotor: 'trim', hub: 'trim', bladeA: 'trim', bladeB: 'trim', skid: 'chrome', strutF: 'trim', strutR: 'trim' },
+};
+function finishOf(formId, spec) {
+  const m = FINISH_MAP[formId] || {};
+  if (m[spec.id]) return m[spec.id];
+  if (/^roadwheel/.test(spec.id)) return 'trim';
+  if (spec.strict && spec.roles[0] === 'glow') return 'glow';
+  return spec.roles[0] === 'dark' ? 'trim' : 'paint';
+}
+
+const finishCfg = { style: 'raw', livery: 'signature', relief: 0.16, frame: true };
+const matCache = new Map();
+function liveryColors(formId) {
+  const L = LIVERIES.find((l) => l.id === finishCfg.livery) || LIVERIES[0];
+  return { c: L.all || L.forms[formId] || Object.values(L.forms)[0], L };
+}
+function finishMaterial(formId, finish) {
+  const key = `${finishCfg.livery}|${formId}|${finish}`;
+  if (matCache.has(key)) return matCache.get(key);
+  const { c, L } = liveryColors(formId);
+  let m;
+  if (finish === 'glow' || finish === 'glow2') {
+    const col = new THREE.Color(c[finish]);
+    m = new THREE.MeshStandardMaterial({ color: col.clone().multiplyScalar(0.35), emissive: col, emissiveIntensity: 2.6, roughness: 0.3, metalness: 0 });
+  } else if (finish === 'rubber') {
+    m = new THREE.MeshStandardMaterial({ color: 0x121316, roughness: 0.82, metalness: 0.05 });
+  } else if (finish === 'chrome') {
+    m = new THREE.MeshStandardMaterial({ color: L.id === 'stealth' ? 0x4a5058 : 0xd5d9de, roughness: 0.14, metalness: 1 });
+  } else if (finish === 'glass') {
+    m = new THREE.MeshPhysicalMaterial({ color: c.glass, roughness: 0.06, metalness: L.mirror || formId === 'jet' ? 0.85 : 0.2, clearcoat: 1, clearcoatRoughness: 0.03 });
+  } else if (finish === 'trim') {
+    m = new THREE.MeshStandardMaterial({ color: c.trim, roughness: L.matte ? 0.75 : 0.42, metalness: 0.55 });
+  } else if (finish === 'hull') {
+    m = new THREE.MeshStandardMaterial({ color: new THREE.Color(c.paint).lerp(new THREE.Color(c.trim), 0.55), roughness: 0.5, metalness: 0.45 });
+  } else {
+    const col = c[finish] || c.paint;
+    m = L.matte
+      ? new THREE.MeshStandardMaterial({ color: col, roughness: 0.68, metalness: 0.25 })
+      : new THREE.MeshPhysicalMaterial({ color: col, roughness: L.mirror ? 0.2 : 0.4, metalness: L.mirror ? 0.95 : 0.25, clearcoat: L.mirror ? 0.3 : 0.6, clearcoatRoughness: 0.12 });
+  }
+  matCache.set(key, m);
+  return m;
+}
+
+function compFrame(spec, mirror, out = new M4()) {
+  out.compose(new V3(...spec.pos), new Q().setFromEuler(new THREE.Euler(...spec.rot)), new V3(1, 1, 1));
+  if (mirror) out.premultiply(new M4().makeScale(1, 1, -1));
+  return out;
+}
+
+const _pp = [0, 0, 0], _gg = [0, 0, 0];
+function taperFactors(spec, p) {
+  if (!spec.taper) return null;
+  const ai = AX.indexOf(spec.taper.axis), o = [0, 1, 2].filter((i) => i !== ai);
+  const t = clamp((p[ai] / spec.size[ai] + 1) / 2, 0, 1);
+  return { o, f: [lerp(spec.taper.from[0], spec.taper.to[0], t), lerp(spec.taper.from[1], spec.taper.to[1], t)] };
+}
+function conformSE(spec, v, n, relief, lift) {
+  const p = _pp; p[0] = v.x; p[1] = v.y; p[2] = v.z;
+  let ai, bi;
+  if (spec.skew) { ai = AX.indexOf(spec.skew.axis); bi = AX.indexOf(spec.skew.by); p[ai] -= spec.skew.amount * (p[bi] / spec.size[bi]); }
+  let tf = taperFactors(spec, p);
+  if (tf) { p[tf.o[0]] /= tf.f[0]; p[tf.o[1]] /= tf.f[1]; }
+  const [hx, hy, hz] = spec.size, [e1, e2] = spec.e;
+  const qx = p[0] / hx, qy = p[1] / hy, qz = p[2] / hz;
+  const ax = Math.abs(qx) + 1e-6, ay = Math.abs(qy) + 1e-6, az = Math.abs(qz) + 1e-6;
+  const sxz = Math.pow(ax, 2 / e2) + Math.pow(az, 2 / e2) + 1e-9;
+  const F = Math.pow(sxz, e2 / e1) + Math.pow(ay, 2 / e1);
+  const s = Math.min(Math.pow(F, -e1 / 2), 40);
+  const k = (s + (1 - s) * relief) * lift;
+  const gxz = Math.pow(sxz, e2 / e1 - 1);
+  _gg[0] = (gxz * Math.pow(ax, 2 / e2 - 1) * Math.sign(qx)) / hx;
+  _gg[1] = (Math.pow(ay, 2 / e1 - 1) * Math.sign(qy) * (e2 / e1)) / hy;
+  _gg[2] = (gxz * Math.pow(az, 2 / e2 - 1) * Math.sign(qz)) / hz;
+  p[0] = qx * k * hx; p[1] = qy * k * hy; p[2] = qz * k * hz;
+  tf = taperFactors(spec, p);
+  if (tf) { p[tf.o[0]] *= tf.f[0]; p[tf.o[1]] *= tf.f[1]; _gg[tf.o[0]] /= tf.f[0]; _gg[tf.o[1]] /= tf.f[1]; }
+  if (spec.skew) p[ai] += spec.skew.amount * (p[bi] / spec.size[bi]);
+  v.set(p[0], p[1], p[2]);
+  n.set(_gg[0], _gg[1], _gg[2]);
+  if (n.lengthSq() < 1e-12) n.set(0, 1, 0);
+  n.normalize();
+}
+function conformCyl(spec, v, n, relief, lift) {
+  let xc = v.x, yc = v.y, zc = v.z;
+  if (spec.axis === 'x') { xc = v.y; yc = v.x; } else if (spec.axis === 'z') { yc = v.z; zc = v.y; }
+  const [r, h] = spec.size;
+  const R = r * lerp(spec.rFrom ?? 1, spec.rTo ?? 1, clamp((yc / h + 1) / 2, 0, 1));
+  const rho = Math.hypot(xc, zc) + 1e-7;
+  let nx = 0, ny = 0, nz = 0;
+  if (rho / R >= Math.abs(yc) / h) {
+    const ratio = R / rho, kx = (ratio + (1 - ratio) * relief) * lift;
+    xc *= kx; zc *= kx; yc = clamp(yc, -h, h);
+    nx = xc; nz = zc;
+  } else {
+    const sg = Math.sign(yc) || 1, yt = sg * h;
+    yc = yt + (yc - yt) * relief + sg * (lift - 1) * h * 2;
+    if (rho > R) { xc *= R / rho; zc *= R / rho; }
+    ny = sg;
+  }
+  if (spec.axis === 'x') { v.set(yc, xc, zc); n.set(ny, nx, nz); }
+  else if (spec.axis === 'z') { v.set(xc, zc, yc); n.set(nx, nz, ny); }
+  else { v.set(xc, yc, zc); n.set(nx, ny, nz); }
+  n.normalize();
+}
+
+const _A = new M4(), _Ai = new M4(), _Fm = new M4(), _N3 = new THREE.Matrix3(), _N3i = new THREE.Matrix3();
+const _v = new V3(), _n = new V3(), _no = new V3();
+const morphGeos = new Set();
+function buildMorph(part) {
+  const comp = part.comp, spec = comp.spec, base = part.baseGeo;
+  compFrame(spec, part.mirror, _Fm).invert();
+  _A.multiplyMatrices(_Fm, part.slotM);
+  _Ai.copy(_A).invert();
+  _N3.getNormalMatrix(_A); _N3i.getNormalMatrix(_Ai);
+  const pos = base.attributes.position, nor = base.attributes.normal, cnt = pos.count;
+  const P = new Float32Array(cnt * 3), N = new Float32Array(cnt * 3);
+  const lift = 1.004 + (part.layer % 6) * 0.0032;
+  const relief = finishCfg.relief;
+  const conform = spec.shape === 'se' ? conformSE : conformCyl;
+  for (let i = 0; i < cnt; i++) {
+    _v.fromBufferAttribute(pos, i).applyMatrix4(_A);
+    _no.fromBufferAttribute(nor, i).applyMatrix3(_N3).normalize();
+    conform(spec, _v, _n, relief, lift);
+    _n.multiplyScalar(1 - relief * 0.9).addScaledVector(_no, 0.12 + relief * 0.9).normalize();
+    _v.applyMatrix4(_Ai);
+    _n.applyMatrix3(_N3i).normalize();
+    P[i * 3] = _v.x; P[i * 3 + 1] = _v.y; P[i * 3 + 2] = _v.z;
+    N[i * 3] = _n.x; N[i * 3 + 1] = _n.y; N[i * 3 + 2] = _n.z;
+  }
+  const g = new THREE.BufferGeometry();
+  if (base.index) g.setIndex(base.index);
+  for (const name in base.attributes) g.setAttribute(name, base.attributes[name]);
+  g.morphAttributes.position = [new THREE.BufferAttribute(P, 3)];
+  g.morphAttributes.normal = [new THREE.BufferAttribute(N, 3)];
+  g.morphTargetsRelative = false;
+  g.boundingBox = base.boundingBox; g.boundingSphere = base.boundingSphere;
+  morphGeos.add(g);
+  return g;
+}
+function disposeMorph(g) {
+  morphGeos.delete(g);
+  g.index = null;
+  g.attributes = {};
+  g.dispose();
+}
+function sweepMorphs() {
+  const used = new Set();
+  for (const p of parts) { used.add(p.mesh.geometry); used.add(p.a.toGeo); used.add(p.a.fromGeo); }
+  for (const g of [...morphGeos]) if (!used.has(g)) disposeMorph(g);
+}
+function applyGeo(part, geo, inf) {
+  const mesh = part.mesh;
+  if (mesh.geometry !== geo) { mesh.geometry = geo; mesh.updateMorphTargets(); }
+  if (mesh.morphTargetInfluences && mesh.morphTargetInfluences.length) mesh.morphTargetInfluences[0] = inf;
+}
+const smooth01 = (x) => { x = clamp(x, 0, 1); return x * x * (3 - 2 * x); };
+
+/* inner frame: a dark hull per component that fills seams between conformed parts */
+const hullGroup = new THREE.Group();
+root.add(hullGroup);
+const hulls = { current: [], leaving: [] };
+const hullGeoCache = new Map();
+function hullGeometry(spec) {
+  const key = JSON.stringify(spec, (k, v) => (k === 'idle' ? undefined : v));
+  if (hullGeoCache.has(key)) return hullGeoCache.get(key);
+  const shrunk = { ...spec, size: spec.shape === 'se' ? spec.size.map((x) => x * 0.95) : [spec.size[0] * 0.94, spec.size[1] * 0.97] };
+  const nu = 20, nv = 40, verts = [], idx = [];
+  for (let i = 0; i <= nu; i++) for (let j = 0; j <= nv; j++) { const { p } = localPoint(shrunk, i / nu, j / nv); verts.push(p.x, p.y, p.z); }
+  for (let i = 0; i < nu; i++) for (let j = 0; j < nv; j++) {
+    const a = i * (nv + 1) + j, b = a + nv + 1;
+    idx.push(a, b, a + 1, b, b + 1, a + 1);
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(verts, 3));
+  g.setIndex(idx);
+  g.computeVertexNormals();
+  hullGeoCache.set(key, g);
+  return g;
+}
+function buildHulls(form, layout) {
+  for (const h of hulls.current) { h.userData.leaveFrom = h.userData.s; hulls.leaving.push(h); }
+  hulls.current = [];
+  if (!finishCfg.frame || finishCfg.style !== 'finish' || form.id === 'robot') return;
+  for (const comp of layout.comps) {
+    const spec = comp.spec;
+    if (spec.strict || !comp.list.length) continue;
+    const mat = finishMaterial(form.id, 'hull');
+    const sides = spec.sym === 'twin' ? [false, true] : [false];
+    for (const mirror of sides) {
+      const mesh = new THREE.Mesh(hullGeometry(spec), mat);
+      mesh.matrixAutoUpdate = false;
+      mesh.castShadow = true; mesh.receiveShadow = true;
+      mesh.userData = { frame: compFrame(spec, mirror), idle: mirror ? comp.idleMirror : comp.idle, s: 0 };
+      setHullMatrix(mesh, 0.001);
+      hullGroup.add(mesh);
+      hulls.current.push(mesh);
+    }
+  }
+}
+const _hs = new M4();
+function setHullMatrix(mesh, s) {
+  const u = mesh.userData;
+  u.s = s;
+  mesh.matrix.multiplyMatrices(u.frame, _hs.makeScale(Math.max(s, 0.001), Math.max(s, 0.001), Math.max(s, 0.001)));
+  if (u.idle && !state.anim) mesh.matrix.premultiply(u.idle.m);
+}
+function updateHulls(dt, animT, total) {
+  for (const h of hulls.current) {
+    const target = state.anim ? smooth01((animT - total * 0.3) / (total * 0.55)) : 1;
+    setHullMatrix(h, state.anim ? target : 1);
+  }
+  for (let i = hulls.leaving.length - 1; i >= 0; i--) {
+    const h = hulls.leaving[i];
+    const s = h.userData.s - dt * 2.4;
+    if (s <= 0.01) { hullGroup.remove(h); hulls.leaving.splice(i, 1); }
+    else setHullMatrix(h, s);
+  }
+}
+
+function refreshLivery() {
+  const form = FORMS.find((f) => f.id === state.form);
+  for (const p of parts) {
+    if (!p.finishKey) continue;
+    const m = finishMaterial(form.id, p.finishKey);
+    if (p.a.toMat === p.mesh.material) p.a.toMat = m;
+    p.mesh.material = m;
+  }
+  for (const h of hulls.current) h.material = finishMaterial(form.id, 'hull');
+  state.pulse = 0.6;
 }
 
 /* ---------- state & transform ---------- */
@@ -793,6 +1072,7 @@ function transformTo(formId, { seed = state.seed, silent = false } = {}) {
   const inactive = parts.filter((p) => !p.src.active && !p.hidden);
   const layout = buildLayout(form, active, seed);
   state.layout = layout;
+  const refined = finishCfg.style === 'finish' && form.id !== 'robot';
   const rng = rngFrom(seed * 7919 + hashStr(formId));
   const spd = state.speed;
   const sweep = new V3(...form.sweep).normalize();
@@ -825,6 +1105,18 @@ function transformTo(formId, { seed = state.seed, silent = false } = {}) {
     a.dur = BASE + rng() * 0.4 / spd;
     a.done = false; a.hide = false;
     part.slotM.compose(a.to.p, a.to.q, a.to.s);
+    a.fromGeo = part.mesh.geometry;
+    a.fromInf = part.mesh.geometry.morphAttributes.position ? (part.mesh.morphTargetInfluences?.[0] ?? 0) : 0;
+    a.fromMat = part.mesh.material;
+    if (refined && part.comp) {
+      part.finishKey = finishOf(form.id, part.comp.spec);
+      a.toGeo = buildMorph(part);
+      a.toMat = finishMaterial(form.id, part.finishKey);
+    } else {
+      part.finishKey = null;
+      a.toGeo = part.baseGeo;
+      a.toMat = part.origMat;
+    }
     total = Math.max(total, a.delay + a.dur);
     list.push(part);
   }
@@ -836,11 +1128,14 @@ function transformTo(formId, { seed = state.seed, silent = false } = {}) {
     a.P1.copy(a.from.p).add(new V3(0, 0.6, 0)); a.P2.copy(a.to.p);
     a.axis.set(0, 1, 0); a.ang = Math.PI;
     a.delay = rng() * 0.4 / spd; a.dur = 0.8 / spd; a.done = false; a.hide = true;
+    a.fromGeo = part.mesh.geometry; a.fromInf = part.mesh.morphTargetInfluences?.[0] ?? 0; a.fromMat = part.mesh.material;
+    a.toGeo = part.baseGeo; a.toMat = part.origMat; part.finishKey = null;
     total = Math.max(total, a.delay + a.dur);
     list.push(part);
   }
-  state.anim = { start: performance.now(), total, list, form };
+  state.anim = { start: performance.now(), total, list, form, t: 0 };
   state.idleTime = 0;
+  buildHulls(form, layout);
   fitCamera(layout.bounds);
   if (!silent) playWhir(total);
   updateFormButtons();
@@ -850,6 +1145,8 @@ function transformTo(formId, { seed = state.seed, silent = false } = {}) {
 function finishAnim() {
   const a = state.anim;
   state.anim = null;
+  for (const p of a.list) { p.a.fromGeo = null; p.a.toGeo = p.mesh.geometry; }
+  sweepMorphs();
   state.pulse = 1;
   state.shake = 1;
   playClunk();
@@ -869,11 +1166,15 @@ function updateAnim(now) {
     let lt = (t - a.delay) / a.dur;
     if (lt >= 1) {
       a.done = true; landed++;
+      applyGeo(part, a.toGeo, 1);
+      part.mesh.material = a.toMat;
       if (a.hide) { part.mesh.visible = false; part.hidden = true; }
       else part.mesh.matrix.copy(part.slotM);
       continue;
     }
     if (lt < 0) lt = 0;
+    if (lt < 0.5) { applyGeo(part, a.fromGeo, a.fromInf * (1 - smooth01(lt / 0.4))); part.mesh.material = a.fromMat; }
+    else { applyGeo(part, a.toGeo, smooth01((lt - 0.62) / 0.38)); part.mesh.material = a.toMat; }
     const ep = easeInOutBack(lt), er = easeInOutCubic(lt), inv = 1 - ep;
     _tmpP.set(0, 0, 0)
       .addScaledVector(a.from.p, inv * inv * inv)
@@ -887,6 +1188,7 @@ function updateAnim(now) {
     if (!a.hide) _tmpS.multiplyScalar(1 + 0.12 * Math.sin(Math.PI * er));
     part.mesh.matrix.compose(_tmpP, _tmpQ, _tmpS);
   }
+  A.t = t;
   if (landed) playTick(Math.min(1, landed / 8));
   progressEl.style.width = `${Math.min(100, (t / A.total) * 100)}%`;
   if (remaining === landed) finishAnim();
@@ -933,7 +1235,7 @@ function setStatus() {
   const srcs = sources.filter((s) => s.active).map((s) => s.name).join(' + ');
   statusEl.innerHTML = state.anim
     ? `TRANSFORMING <strong>→ ${form.kr}</strong>`
-    : `<strong>${count.toLocaleString()}</strong> PARTS · ${srcs} · <strong>${form.kr}</strong>`;
+    : `<strong>${count.toLocaleString()}</strong> PARTS · ${srcs} · <strong>${form.kr}${finishCfg.style === 'finish' && form.id !== 'robot' ? ' · FINISH' : ''}</strong>`;
   if (!state.anim) progressEl.style.width = '100%';
 }
 
@@ -973,6 +1275,33 @@ document.getElementById('sound').addEventListener('change', (e) => { audio.enabl
 document.getElementById('spin').addEventListener('change', (e) => { controls.autoRotate = e.target.checked; });
 document.getElementById('cycle').addEventListener('change', (e) => { state.cycle = e.target.checked; if (state.cycle && !state.anim) state.cycleAt = performance.now() + 600; });
 document.getElementById('portrait').addEventListener('change', (e) => { stage.classList.toggle('portrait', e.target.checked); });
+const styleSeg = document.getElementById('styleSeg');
+function setStyle(style) {
+  finishCfg.style = style;
+  for (const b of styleSeg.children) b.setAttribute('aria-pressed', String(b.dataset.style === style));
+  if (state.form === 'robot' && style === 'finish') { transformTo('mega'); toast('FINISH 모드: 파츠가 변형·도색되어 완성형으로 조립돼요'); return; }
+  transformTo(state.form);
+}
+for (const b of styleSeg.children) b.addEventListener('click', () => { ensureAudio(); if (finishCfg.style !== b.dataset.style) setStyle(b.dataset.style); });
+
+const liveriesEl = document.getElementById('liveries');
+for (const L of LIVERIES) {
+  const c = L.all || L.forms.car;
+  const b = document.createElement('button');
+  b.type = 'button'; b.className = 'swatch'; b.dataset.livery = L.id;
+  b.setAttribute('aria-pressed', String(L.id === finishCfg.livery));
+  b.innerHTML = `<span class="dots" aria-hidden="true"><i style="background:${(L.all || L.forms.mega).paint}"></i><i style="background:${(L.all || L.forms.mega).paint2}"></i><i style="background:${c.glow}"></i></span><span>${L.kr}</span>`;
+  b.addEventListener('click', () => {
+    finishCfg.livery = L.id;
+    for (const x of liveriesEl.children) x.setAttribute('aria-pressed', String(x.dataset.livery === L.id));
+    if (finishCfg.style !== 'finish') { setStyle('finish'); return; }
+    refreshLivery();
+  });
+  liveriesEl.appendChild(b);
+}
+document.getElementById('relief').addEventListener('change', (e) => { finishCfg.relief = Number(e.target.value); if (finishCfg.style === 'finish' && state.form !== 'robot') transformTo(state.form, { silent: true }); });
+document.getElementById('frame').addEventListener('change', (e) => { finishCfg.frame = e.target.checked; if (finishCfg.style === 'finish' && state.form !== 'robot') transformTo(state.form, { silent: true }); });
+
 const uiToggle = document.getElementById('uiToggle');
 function toggleUI() { const clean = document.body.classList.toggle('clean'); uiToggle.setAttribute('aria-pressed', String(clean)); uiToggle.textContent = clean ? 'UI 표시' : 'UI 숨김'; }
 uiToggle.addEventListener('click', toggleUI);
@@ -985,6 +1314,7 @@ window.addEventListener('keydown', (e) => {
   else if (e.code === 'Space') { e.preventDefault(); ensureAudio(); nextForm(); }
   else if (e.key === 'r' || e.key === 'R') { ensureAudio(); transformTo(state.form, { seed: state.seed + 1 }); }
   else if (e.key === 'h' || e.key === 'H') toggleUI();
+  else if (e.key === 'f' || e.key === 'F') { ensureAudio(); setStyle(finishCfg.style === 'finish' ? 'raw' : 'finish'); }
 });
 
 async function addFiles(files) {
@@ -1051,6 +1381,7 @@ function frame(now) {
     updateIdle(dt);
     if (state.cycle && state.cycleAt && now > state.cycleAt) { state.cycleAt = 0; nextForm(); }
   }
+  updateHulls(dt, state.anim ? state.anim.t : 0, state.anim ? state.anim.total : 1);
   const form = FORMS.find((f) => f.id === state.form);
   const bobTarget = !state.anim && form?.hover ? 1 : 0;
   state.bob = lerp(state.bob, bobTarget, 1 - Math.exp(-dt * 2));
@@ -1073,6 +1404,7 @@ function frame(now) {
   camera.position.add(_shakeOff);
   state.pulse *= Math.exp(-dt * 3);
   bloom.strength = 0.55 + state.pulse * 0.7;
+  bloom.threshold = finishCfg.style === 'finish' && state.form !== 'robot' ? 1.35 : 1.0;
   composer.render();
 }
 
